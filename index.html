@@ -50,6 +50,7 @@
 <div class="card" id="callCard" style="display:none">
   <div><b id="callPeer"></b></div>
   <div id="callState" class="muted">—</div>
+  <div id="audioBanner" style="font-size:17px;font-weight:bold;margin:8px 0;color:#3DDC97">—</div>
   <div class="row" style="margin-top:8px">
     <button id="answerBtn" style="display:none">رد</button>
     <button id="hangBtn" class="red">اقفل</button>
@@ -144,7 +145,11 @@ function openWs(){
 function handle(m){
   if (m.type === 'welcome') { send({type:'who'}); }
   else if (m.type === 'peers') { render(m.names || []); }
-  else if (m.type === 'invite') { incomingOffer = m.sdp; peer = m.from; inCall = true; showCall('مكالمة من ' + peer, true); }
+  else if (m.type === 'invite') {
+    incomingOffer = m.sdp; peer = m.from; inCall = true; showCall('مكالمة من ' + peer, true);
+    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+    setTimeout(function(){ if (incomingOffer && !pc) { log('auto answering'); answerCall(); } }, 900);
+  }
   else if (m.type === 'answer') { if (pc) pc.setRemoteDescription({type:'answer', sdp:m.sdp}); setCallState('المكالمة شغالة'); }
   else if (m.type === 'ice') { if (pc && m.candidate) pc.addIceCandidate(m.candidate).catch(function(){}); }
   else if (m.type === 'bye') { endCall('الطرف التاني قفل'); }
@@ -205,9 +210,10 @@ function showCall(t, incoming){
 }
 
 function ensureAudio(){
-  if (audioCtx) return Promise.resolve();
+  if (audioCtx) { if (audioCtx.state === 'suspended') audioCtx.resume(); return Promise.resolve(); }
   audioCtx = new (window.AudioContext || window.webkitAudioContext)();
   destNode = audioCtx.createMediaStreamDestination();
+  if (audioCtx.state === 'suspended') audioCtx.resume();
   var bin = atob(VOICE_B64);
   var bytes = new Uint8Array(bin.length);
   for (var i=0;i<bin.length;i++) bytes[i]=bin.charCodeAt(i);
@@ -282,6 +288,8 @@ function endCall(reason){
   if (reason) log(reason);
 }
 
+function audioLine(){ return audioCtx ? (' | الصوت: ' + audioCtx.state) : ''; }
+
 function stats(){
   if (!pc) { document.getElementById('callStats').textContent = 'مفيش مكالمة'; return; }
   pc.getStats().then(function(rep){
@@ -291,9 +299,25 @@ function stats(){
       if (s.type === 'outbound-rtp' && s.kind === 'audio') out.push('صوت خارج: ' + (s.bytesSent||0) + ' بايت');
       if (s.type === 'candidate-pair' && s.state === 'succeeded') out.push('الاتصال: ' + s.state);
     });
-    document.getElementById('callStats').textContent = out.join(' | ') || 'لا حاجة';
+    document.getElementById('callStats').textContent = (out.join(' | ') || 'لا حاجة') + audioLine();
   });
 }
+
+setInterval(function(){
+  var el = document.getElementById('audioBanner');
+  if (!el) return;
+  if (!pc) { el.textContent = 'مفيش مكالمة'; return; }
+  var ctxState = audioCtx ? audioCtx.state : 'مفيش';
+  pc.getStats().then(function(rep){
+    var sent = 0, recv = 0, pairs = '';
+    rep.forEach(function(s){
+      if (s.type === 'outbound-rtp' && s.kind === 'audio') sent = s.bytesSent || 0;
+      if (s.type === 'inbound-rtp' && s.kind === 'audio') recv = s.bytesReceived || 0;
+    });
+    el.textContent = 'الصوت: ' + (ctxState === 'running' ? 'شغال' : 'مقفول (' + ctxState + ')') +
+      ' | خارج: ' + sent + ' بايت | داخل: ' + recv + ' بايت | ' + (pc.connectionState || '');
+  });
+}, 1000);
 
 document.getElementById('join').onclick = join;
 document.getElementById('who').onclick = function(){ send({type:'who'}); };
@@ -302,6 +326,8 @@ document.getElementById('sendMsg').onclick = sendMsg;
 document.getElementById('answerBtn').onclick = answerCall;
 document.getElementById('hangBtn').onclick = function(){ endCall('اتقفلت'); };
 document.getElementById('statsBtn').onclick = stats;
+document.addEventListener('pointerdown', function(){ if (audioCtx && audioCtx.state === 'suspended') { audioCtx.resume(); log('audio resumed'); } });
+document.addEventListener('click', function(){ if (audioCtx && audioCtx.state === 'suspended') { audioCtx.resume(); } });
 </script>
 </body>
 </html>
